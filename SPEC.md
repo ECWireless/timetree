@@ -214,9 +214,15 @@ the key in generated harness instructions.
 - Completed scoped nodes remain readable, but existing lifecycle rules prevent
   child creation and timer starts beneath completed nodes.
 - Rate inheritance and rate snapshots continue to use the full owner tree
-  internally. Agent responses omit node rates, timer rate snapshots, historical
-  values, and financial aggregates so an inherited rate does not disclose
-  configuration from an inaccessible ancestor.
+  internally. Agent responses omit node rates, timer rate snapshots, and
+  financial aggregates. The report is the one exception: each report row
+  includes the hourly rate snapshotted on its grouped historical entries.
+  Because a snapshot reflects whichever node supplied the rate when the entry
+  was recorded, including an inaccessible ancestor or a former ancestor of a
+  node later moved into scope, any key that can read the report, including a
+  read-only key, can learn that out-of-scope rate as of the entry. This
+  disclosure is an accepted trade-off for reconciling priced time; the API
+  still does not compute or return monetary values.
 
 ### Agent API
 
@@ -231,8 +237,10 @@ The API exposes only these representations:
 - An active timer contains only `startedAt` and `workDate`.
 - The tree response contains the authorized `rootId` and ordered agent nodes.
 - The report response contains the authorized `rootId` and direct historical
-  duration rows grouped by scoped node and stored work date. Each row includes
-  the node's current completed state but no completion timestamp.
+  duration rows grouped by scoped node, stored work date, and snapshotted
+  entry rate. Each row includes the nullable `hourlyRateCents` shared by its
+  entries, where `null` means unpriced, and the node's current completed state
+  but no completion timestamp.
 - A successful node creation contains status `created` or `existing` and one
   agent node.
 - A successful timer mutation contains the target `nodeId`, a status from the
@@ -244,7 +252,8 @@ The API exposes only these representations:
 Responses never serialize database rows directly and never include `userId`,
 credential identifiers or hashes, internal timer identifiers, node or timer
 rates, financial values, authorization headers, token fragments, or
-historical-entry records.
+historical-entry records. The report row's snapshotted entry rate is the only
+rate the API returns.
 
 The operations are:
 
@@ -257,7 +266,8 @@ The operations are:
   root has a `null` parent.
 - `GET /report?from=YYYY-MM-DD&to=YYYY-MM-DD` returns direct historical
   duration totals for scoped nodes from the inclusive `from` date to the
-  exclusive `to` date, ordered by stored work date and node identifier. It
+  exclusive `to` date, ordered by stored work date, node identifier, and
+  snapshotted rate with unpriced rows last. It
   includes completed nodes, preserves stored work dates without timezone
   conversion or midnight splitting, excludes active timers, and returns an
   empty row list when no entries match. The existing `/tree` representation

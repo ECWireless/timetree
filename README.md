@@ -68,7 +68,10 @@ corepack pnpm test:e2e
 
 Integration and browser tests require a migrated PostgreSQL database through
 the required `DATABASE_URL`. `DATABASE_URL_UNPOOLED` may additionally provide a
-direct connection for database tooling and test setup. The Playwright
+direct connection for database tooling and test setup. Integration tests
+refuse to start unless every configured database URL targets a loopback host or
+local socket, so point both variables at a local database before running them.
+The Playwright
 configuration uses synthetic authentication values and writes only synthetic
 test records, which it removes after each workflow.
 
@@ -88,10 +91,14 @@ GET /api/agent/v1/report?from=2026-09-01&to=2026-10-01
 Authorization: Bearer <scoped-key>
 ```
 
-`from` is inclusive and `to` is exclusive. The response groups entries by node
-and their stored `workDate`, reports each node's current `completed` state, and
-is ordered by date and node identifier. Completed nodes are included; active
-timers, descendant rollups, names, rates, money, and notes are excluded.
+`from` is inclusive and `to` is exclusive. The response groups entries by node,
+their stored `workDate`, and the `hourlyRateCents` snapshotted on each entry
+(`null` means unpriced), and reports each node's current `completed` state. Rows
+are ordered by date, node identifier, then rate with unpriced rows last.
+Completed nodes are included; active timers, descendant rollups, names, money,
+and notes are excluded. A snapshotted rate may have been inherited from a node
+outside the key's scope, so any key that can read the report can learn that
+rate.
 
 ## Database changes
 

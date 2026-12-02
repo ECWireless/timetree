@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
+import { assertLocalTestDatabases } from "./tests/support/local-database-guard";
+
 try {
   process.loadEnvFile(".env");
 } catch (error) {
@@ -8,6 +10,8 @@ try {
     throw error;
   }
 }
+
+assertLocalTestDatabases(process.env);
 
 export default defineConfig({
   resolve: {

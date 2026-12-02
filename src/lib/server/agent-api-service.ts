@@ -114,6 +114,7 @@ export async function getAgentReport(
     .select({
       nodeId: timeEntries.nodeId,
       workDate: timeEntries.workDate,
+      hourlyRateCents: timeEntries.hourlyRateCents,
       durationSeconds: sql<string>`sum(${timeEntries.durationSeconds}::bigint)::text`,
     })
     .from(timeEntries)
@@ -125,8 +126,16 @@ export async function getAgentReport(
         lt(timeEntries.workDate, to),
       ),
     )
-    .groupBy(timeEntries.nodeId, timeEntries.workDate)
-    .orderBy(asc(timeEntries.workDate), asc(timeEntries.nodeId));
+    .groupBy(
+      timeEntries.nodeId,
+      timeEntries.workDate,
+      timeEntries.hourlyRateCents,
+    )
+    .orderBy(
+      asc(timeEntries.workDate),
+      asc(timeEntries.nodeId),
+      sql`${timeEntries.hourlyRateCents} asc nulls last`,
+    );
   const completedNodeIds = new Set(
     context.nodes
       .filter(
@@ -141,6 +150,7 @@ export async function getAgentReport(
     rows: rows.map((row) => ({
       nodeId: row.nodeId,
       workDate: row.workDate,
+      hourlyRateCents: row.hourlyRateCents,
       durationSeconds: Number(row.durationSeconds),
       completed: completedNodeIds.has(row.nodeId),
     })),
