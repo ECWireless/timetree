@@ -73,6 +73,7 @@ export type AgentTreeResponse = {
 export type AgentReportRow = {
   nodeId: string;
   workDate: string;
+  hourlyRateCents: number | null;
   durationSeconds: number;
   completed: boolean;
 };

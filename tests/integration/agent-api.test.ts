@@ -157,12 +157,37 @@ async function insertTimeEntry(
   nodeId: string,
   workDate: string,
   durationSeconds: number,
+  hourlyRateCents: number | null = null,
 ) {
   await pool.query(
     `insert into time_entries
-       (user_id, node_id, work_date, duration_seconds)
-     values ($1, $2, $3, $4)`,
-    [userId, nodeId, workDate, durationSeconds],
+       (user_id, node_id, work_date, duration_seconds, hourly_rate_cents)
+     values ($1, $2, $3, $4, $5)`,
+    [userId, nodeId, workDate, durationSeconds, hourlyRateCents],
+  );
+}
+
+type ExpectedReportRow = {
+  nodeId: string;
+  workDate: string;
+  hourlyRateCents: number | null;
+  durationSeconds: number;
+  completed: boolean;
+};
+
+function compareRates(left: number | null, right: number | null) {
+  if (left === right) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return left - right;
+}
+
+function sortReportRows(rows: ExpectedReportRow[]) {
+  return [...rows].sort(
+    (left, right) =>
+      left.workDate.localeCompare(right.workDate) ||
+      left.nodeId.localeCompare(right.nodeId) ||
+      compareRates(left.hourlyRateCents, right.hourlyRateCents),
   );
 }
 
@@ -568,36 +593,36 @@ describe("scoped agent API", () => {
       ),
     );
     const body = await readJson(response);
-    const expectedRows = [
+    const expectedRows = sortReportRows([
       {
         nodeId: tree.rootNodeId,
         workDate: "2026-01-01",
+        hourlyRateCents: null,
         durationSeconds: 60,
         completed: false,
       },
       {
         nodeId: tree.rootNodeId,
         workDate: "2026-03-15",
+        hourlyRateCents: null,
         durationSeconds: 100,
         completed: false,
       },
       {
         nodeId: tree.childNodeId,
         workDate: "2026-03-15",
+        hourlyRateCents: null,
         durationSeconds: 500,
         completed: false,
       },
       {
         nodeId: tree.completedNodeId,
         workDate: "2026-06-30",
+        hourlyRateCents: null,
         durationSeconds: 600,
         completed: true,
       },
-    ].sort(
-      (left, right) =>
-        left.workDate.localeCompare(right.workDate) ||
-        left.nodeId.localeCompare(right.nodeId),
-    );
+    ]);
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -608,10 +633,87 @@ describe("scoped agent API", () => {
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain(tree.siblingNodeId);
     expect(serialized).not.toContain(otherRootNodeId);
-    expect(serialized).not.toContain("hourly");
     expect(serialized).not.toContain("notes");
     expect(serialized).not.toContain("2026-07-15");
     expect(serialized).not.toContain("2026-08-01");
+  });
+
+  it("splits report rows by snapshotted entry rate in a stable order", async () => {
+    const tree = await seedTree();
+    await insertTimeEntry(tree.userId, tree.childNodeId, "2026-03-20", 400);
+    await insertTimeEntry(tree.userId, tree.childNodeId, "2026-03-20", 100, 15_000);
+    await insertTimeEntry(tree.userId, tree.childNodeId, "2026-03-20", 200, 9_000);
+    await insertTimeEntry(tree.userId, tree.childNodeId, "2026-03-20", 25);
+    await insertTimeEntry(tree.userId, tree.childNodeId, "2026-03-20", 50, 9_000);
+    await insertTimeEntry(tree.userId, tree.childNodeId, "2026-03-20", 10, 0);
+    // Inherited from the out-of-scope parent; disclosed by design (SPEC.md).
+    await insertTimeEntry(tree.userId, tree.rootNodeId, "2026-03-20", 70, 12_500);
+    await insertTimeEntry(tree.userId, tree.rootNodeId, "2026-03-19", 30, 12_500);
+    await insertTimeEntry(tree.userId, tree.siblingNodeId, "2026-03-20", 40, 77_777);
+    const otherUserId = `agent-report-rate-other-user-${randomUUID()}`;
+    userIds.add(otherUserId);
+    await pool.query(
+      `insert into "user" (id, name, email, email_verified)
+       values ($1, 'Synthetic Other User', $2, true)`,
+      [otherUserId, `agent-report-rate-other-${randomUUID()}@example.test`],
+    );
+    const otherRootNodeId = await insertNode(otherUserId, {
+      title: "Other user root",
+      position: 0,
+    });
+    await insertTimeEntry(otherUserId, otherRootNodeId, "2026-03-20", 45, 88_888);
+
+    const response = await reportGET(
+      new Request(
+        "http://localhost/api/agent/v1/report?from=2026-03-01&to=2026-04-01",
+        { headers: authorizationHeaders(tree.apiKey) },
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await readJson(response)) as {
+      rootId: string;
+      rows: ExpectedReportRow[];
+    };
+    const childRows = [
+      { hourlyRateCents: 0, durationSeconds: 10 },
+      { hourlyRateCents: 9_000, durationSeconds: 250 },
+      { hourlyRateCents: 15_000, durationSeconds: 100 },
+      { hourlyRateCents: null, durationSeconds: 425 },
+    ].map((row) => ({
+      nodeId: tree.childNodeId,
+      workDate: "2026-03-20",
+      completed: false,
+      ...row,
+    }));
+    const rootRow = {
+      nodeId: tree.rootNodeId,
+      workDate: "2026-03-20",
+      hourlyRateCents: 12_500,
+      durationSeconds: 70,
+      completed: false,
+    };
+    const sameDateRows =
+      tree.rootNodeId < tree.childNodeId
+        ? [rootRow, ...childRows]
+        : [...childRows, rootRow];
+    const expectedRows = [
+      {
+        nodeId: tree.rootNodeId,
+        workDate: "2026-03-19",
+        hourlyRateCents: 12_500,
+        durationSeconds: 30,
+        completed: false,
+      },
+      ...sameDateRows,
+    ];
+
+    expect(body).toEqual({ rootId: tree.rootNodeId, rows: expectedRows });
+    const serialized = JSON.stringify(body);
+    expect(serialized).not.toContain(tree.siblingNodeId);
+    expect(serialized).not.toContain(otherRootNodeId);
+    expect(serialized).not.toContain("77777");
+    expect(serialized).not.toContain("88888");
   });
 
   it("returns an empty report when the scoped range has no historical entries", async () => {

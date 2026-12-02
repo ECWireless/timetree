@@ -66,7 +66,7 @@ export const timeTreeAgentOpenApiDocument = {
         tags: ["Read"],
         summary: "Read direct historical durations in a stored-work-date range.",
         description:
-          "The from date is inclusive and the to date is exclusive. Active timers are excluded.",
+          "The from date is inclusive and the to date is exclusive. Active timers are excluded. Rows are grouped by node, work date, and the hourly rate snapshotted on each historical entry, and are ordered by work date, node identifier, then rate with unpriced rows last. A snapshotted rate may be inherited from an ancestor outside the key's scope.",
         parameters: [
           {
             name: "from",
@@ -263,10 +263,21 @@ export const timeTreeAgentOpenApiDocument = {
       AgentReportRow: {
         type: "object",
         additionalProperties: false,
-        required: ["nodeId", "workDate", "durationSeconds", "completed"],
+        required: [
+          "nodeId",
+          "workDate",
+          "hourlyRateCents",
+          "durationSeconds",
+          "completed",
+        ],
         properties: {
           nodeId: { type: "string", format: "uuid" },
           workDate: { type: "string", format: "date" },
+          hourlyRateCents: {
+            anyOf: [{ type: "integer", minimum: 0 }, { type: "null" }],
+            description:
+              "Hourly rate in cents snapshotted on the grouped historical entries, or null when they are unpriced.",
+          },
           durationSeconds: { type: "integer", minimum: 1 },
           completed: { type: "boolean" },
         },
