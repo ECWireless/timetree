@@ -68,7 +68,10 @@ corepack pnpm test:e2e
 
 Integration and browser tests require a migrated PostgreSQL database through
 the required `DATABASE_URL`. `DATABASE_URL_UNPOOLED` may additionally provide a
-direct connection for database tooling and test setup. The Playwright
+direct connection for database tooling and test setup. Integration tests
+refuse to start unless every configured database URL targets a loopback host or
+local socket, so point both variables at a local database before running them.
+The Playwright
 configuration uses synthetic authentication values and writes only synthetic
 test records, which it removes after each workflow.
 
